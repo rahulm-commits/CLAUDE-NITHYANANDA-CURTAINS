@@ -1,0 +1,6 @@
+{
+  "name": "Nithyananda Curtains",
+  "description": "Business management, measurement, material calculation, and workflow ERP for Nithyananda Curtains.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
