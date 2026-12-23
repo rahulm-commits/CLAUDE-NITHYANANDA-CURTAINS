@@ -111,6 +111,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInWithGoogle = useCallback(async () => {
     testTokenRef.current = null;
+    setEmployee(null);
+    setPermissions(null);
     setIsTestSession(false);
     setAuthError(null);
     setLoading(true);
@@ -126,6 +128,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signInAsTestUser = useCallback(
     async (designation: Designation = 'Super Admin / Owner') => {
+      testTokenRef.current = null;
+      setEmployee(null);
+      setPermissions(null);
+      setIsTestSession(false);
       setAuthError(null);
       setLoading(true);
       try {
@@ -142,6 +148,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         await hydrateSessionWithToken(body.token);
       } catch (error: unknown) {
         testTokenRef.current = null;
+        setEmployee(null);
+        setPermissions(null);
         setIsTestSession(false);
         setLoading(false);
         setAuthError({
@@ -154,13 +162,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const signOut = useCallback(async () => {
     testTokenRef.current = null;
+    setEmployee(null);
+    setPermissions(null);
     setIsTestSession(false);
+    setAuthError(null);
     if (firebaseUser) {
       await firebaseSignOut(auth);
     }
-    setEmployee(null);
-    setPermissions(null);
-    setAuthError(null);
   }, [firebaseUser]);
 
   const refreshSession = useCallback(async () => {

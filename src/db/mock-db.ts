@@ -65,6 +65,9 @@ function getTableMeta(table: object): TableMeta {
   if (tableName === 'role_permissions') {
     uniqueSets.push(['designation', 'moduleKey']);
   }
+  if (tableName === 'material_catalogue') {
+    uniqueSets.push(['category', 'normalizedName']);
+  }
 
   const tm: TableMeta = { tableName, columns, bySqlName, uniqueSets };
   tableMetaCache.set(table, tm);

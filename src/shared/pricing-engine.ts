@@ -1,4 +1,7 @@
+import { areUnitsCompatible } from './catalogue.ts';
+
 export interface PricingSettingInput {
+  catalogueItemId?: number | null;
   category: string;
   itemKey: string;
   displayName: string;
@@ -10,6 +13,7 @@ export interface PricingSettingInput {
 }
 
 export interface MaterialPricingLine {
+  catalogueItemId?: number | null;
   itemName: string;
   category: string;
   qty: number;
@@ -19,6 +23,9 @@ export interface MaterialPricingLine {
   linePurchaseCostInr: number;
   lineSellingTotalInr: number;
   isConfigured: boolean;
+  unitMismatch?: boolean;
+  expectedUnit?: string | null;
+  status: 'ok' | 'unconfigured' | 'unit_mismatch';
 }
 
 export interface OrderPricingEstimate {
@@ -26,25 +33,41 @@ export interface OrderPricingEstimate {
   materialCostInr: number;
   materialSellingInr: number;
   unconfiguredRateCount: number;
+  unitMismatchCount: number;
 }
 
 export type SalaryAllocationMethod = 'none' | 'equal_per_order' | 'revenue_weighted';
 
 export function computeOrderPricingEstimate(
-  materials: Array<{ category: string; itemName: string; qty: number; unit: string }>,
-  pricingMap: Map<string, PricingSettingInput>
+  materials: Array<{
+    catalogueItemId?: number | null;
+    category: string;
+    itemName: string;
+    qty: number;
+    unit: string;
+  }>,
+  pricingMap: Map<string, PricingSettingInput>,
+  pricingByCatalogueId?: Map<number, PricingSettingInput>
 ): OrderPricingEstimate {
   let materialCostInr = 0;
   let materialSellingInr = 0;
   let unconfiguredRateCount = 0;
+  let unitMismatchCount = 0;
 
   const lines: MaterialPricingLine[] = materials.map((mat) => {
+    const byId =
+      mat.catalogueItemId && pricingByCatalogueId
+        ? pricingByCatalogueId.get(mat.catalogueItemId)
+        : undefined;
     const setting =
-      pricingMap.get(mat.itemName.toLowerCase()) || pricingMap.get(mat.category.toLowerCase());
+      byId ||
+      pricingMap.get(mat.itemName.toLowerCase()) ||
+      pricingMap.get(mat.category.toLowerCase());
 
     if (!setting || !setting.isConfigured || setting.sellingRateInr === null) {
       unconfiguredRateCount += 1;
       return {
+        catalogueItemId: mat.catalogueItemId ?? null,
         itemName: mat.itemName,
         category: mat.category,
         qty: mat.qty,
@@ -54,6 +77,28 @@ export function computeOrderPricingEstimate(
         linePurchaseCostInr: 0,
         lineSellingTotalInr: 0,
         isConfigured: false,
+        unitMismatch: false,
+        expectedUnit: setting?.unit ?? null,
+        status: 'unconfigured',
+      };
+    }
+
+    if (!areUnitsCompatible(mat.unit, setting.unit)) {
+      unitMismatchCount += 1;
+      return {
+        catalogueItemId: mat.catalogueItemId ?? null,
+        itemName: mat.itemName,
+        category: mat.category,
+        qty: mat.qty,
+        unit: mat.unit,
+        unitPurchaseCostInr: setting.purchaseCostInr,
+        unitSellingRateInr: setting.sellingRateInr,
+        linePurchaseCostInr: 0,
+        lineSellingTotalInr: 0,
+        isConfigured: false,
+        unitMismatch: true,
+        expectedUnit: setting.unit,
+        status: 'unit_mismatch',
       };
     }
 
@@ -63,6 +108,7 @@ export function computeOrderPricingEstimate(
     materialSellingInr += lineSell;
 
     return {
+      catalogueItemId: mat.catalogueItemId ?? null,
       itemName: mat.itemName,
       category: mat.category,
       qty: mat.qty,
@@ -72,6 +118,9 @@ export function computeOrderPricingEstimate(
       linePurchaseCostInr: lineCost,
       lineSellingTotalInr: lineSell,
       isConfigured: true,
+      unitMismatch: false,
+      expectedUnit: setting.unit,
+      status: 'ok',
     };
   });
 
@@ -80,6 +129,7 @@ export function computeOrderPricingEstimate(
     materialCostInr,
     materialSellingInr,
     unconfiguredRateCount,
+    unitMismatchCount,
   };
 }
 

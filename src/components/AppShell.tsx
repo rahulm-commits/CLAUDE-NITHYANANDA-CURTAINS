@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import {
   BarChart3,
+  BookOpen,
   Briefcase,
   Calculator,
   CheckSquare,
@@ -23,7 +24,13 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import type { ModuleKey } from '../shared/rbac';
-import { MODULE_GROUPS, NAV_MODULES, type NavModuleItem } from '../shared/navigation';
+import {
+  canViewAppModule,
+  MODULE_GROUPS,
+  NAV_MODULES,
+  type AppViewKey,
+  type NavModuleItem,
+} from '../shared/navigation';
 import { PWAInstallButton } from './PWAControls';
 
 const MODULE_ICONS: Record<ModuleKey, React.FC<{ className?: string }>> = {
@@ -46,9 +53,11 @@ const MODULE_ICONS: Record<ModuleKey, React.FC<{ className?: string }>> = {
   settings: Settings,
 };
 
+export type { AppViewKey };
+
 interface AppShellProps {
-  activeModule: ModuleKey;
-  onSelectModule: (moduleKey: ModuleKey) => void;
+  activeModule: AppViewKey;
+  onSelectModule: (moduleKey: AppViewKey) => void;
   children: React.ReactNode;
 }
 
@@ -60,14 +69,18 @@ export const AppShell: React.FC<AppShellProps> = ({
   const { employee, isTestSession, canAccess, signOut } = useAuth();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
-  const visibleModules = NAV_MODULES.filter((item) => canAccess(item.key, 'canView'));
-  const currentMeta =
-    NAV_MODULES.find((item) => item.key === activeModule) ?? NAV_MODULES[0];
+  const visibleModules = NAV_MODULES.filter((item) => canViewAppModule(item.key, canAccess));
+  const canViewCatalogue = canViewAppModule('materials_catalogue', canAccess);
+
+  const currentLabel =
+    activeModule === 'materials_catalogue'
+      ? 'Materials Catalogue'
+      : (NAV_MODULES.find((item) => item.key === activeModule) ?? NAV_MODULES[0]).label;
 
   // Up to 4 primary tabs for mobile bottom navigation
   const mobilePrimaryTabs = visibleModules.slice(0, 4);
 
-  const handleSelect = (key: ModuleKey) => {
+  const handleSelect = (key: AppViewKey) => {
     onSelectModule(key);
     setMobileMenuOpen(false);
   };
@@ -76,7 +89,8 @@ export const AppShell: React.FC<AppShellProps> = ({
     <div className="space-y-6">
       {MODULE_GROUPS.map((group) => {
         const items = visibleModules.filter((m) => m.group === group);
-        if (items.length === 0) return null;
+        const showCatalogueHere = group === 'Production & Fitting' && canViewCatalogue;
+        if (items.length === 0 && !showCatalogueHere) return null;
 
         return (
           <div key={group}>
@@ -84,6 +98,24 @@ export const AppShell: React.FC<AppShellProps> = ({
               {group}
             </p>
             <div className="mt-1.5 space-y-0.5">
+              {showCatalogueHere && (
+                <button
+                  type="button"
+                  onClick={() => handleSelect('materials_catalogue')}
+                  className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-left text-sm transition-colors min-h-[40px] ${
+                    activeModule === 'materials_catalogue'
+                      ? 'bg-[#065F46] font-medium text-white'
+                      : 'text-[#1C1917] hover:bg-[#E4DFD5]/60'
+                  }`}
+                >
+                  <BookOpen
+                    className={`h-4 w-4 shrink-0 ${
+                      activeModule === 'materials_catalogue' ? 'text-white' : 'text-[#57534E]'
+                    }`}
+                  />
+                  <span className="truncate">Materials Catalogue</span>
+                </button>
+              )}
               {items.map((item: NavModuleItem) => {
                 const Icon = MODULE_ICONS[item.key];
                 const isActive = activeModule === item.key;
@@ -173,7 +205,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
             <div className="min-w-0">
               <h1 className="truncate font-display text-base font-semibold text-[#1C1917] sm:text-lg">
-                {currentMeta.label}
+                {currentLabel}
               </h1>
             </div>
           </div>

@@ -7,6 +7,7 @@ import { DashboardView } from './components/DashboardView';
 import { EmployeesView } from './components/EmployeesView';
 import { FittingBillingView } from './components/FittingBillingView';
 import { LoginScreen } from './components/LoginScreen';
+import { MaterialsCatalogueView } from './components/MaterialsCatalogueView';
 import { MaterialsProcurementView } from './components/MaterialsProcurementView';
 import { MeasurementsView } from './components/MeasurementsView';
 import { PricingProfitView } from './components/PricingProfitView';
@@ -15,12 +16,79 @@ import { ConnectivityIndicator } from './components/PWAControls';
 import { ReportsView } from './components/ReportsView';
 import { SettingsView } from './components/SettingsView';
 import { TasksView } from './components/TasksView';
+import { canViewAppModule, type AppViewKey } from './shared/navigation';
 import type { ModuleKey } from './shared/rbac';
 
-const WorkspaceRouter: React.FC = () => {
-  const { employee, loading, canAccess } = useAuth();
-  const [activeModule, setActiveModule] = useState<ModuleKey>('dashboard');
+const AuthenticatedWorkspace: React.FC = () => {
+  const { canAccess } = useAuth();
+  const [activeModule, setActiveModule] = useState<AppViewKey>('dashboard');
   const [focusedOrderId, setFocusedOrderId] = useState<number | null>(null);
+
+  // Enforce the exact same rule as the navigation menu on every render
+  const effectiveModule: AppViewKey = canViewAppModule(activeModule, canAccess)
+    ? activeModule
+    : 'dashboard';
+
+  useEffect(() => {
+    if (effectiveModule !== activeModule) {
+      setActiveModule('dashboard');
+      setFocusedOrderId(null);
+    }
+  }, [effectiveModule, activeModule]);
+
+  const handleSelectModule = (moduleKey: AppViewKey) => {
+    if (canViewAppModule(moduleKey, canAccess)) {
+      setActiveModule(moduleKey);
+    } else {
+      setActiveModule('dashboard');
+    }
+  };
+
+  const handleOpenMeasurements = (orderId: number) => {
+    setFocusedOrderId(orderId);
+    if (canViewAppModule('measurements', canAccess)) {
+      setActiveModule('measurements');
+    }
+  };
+
+  return (
+    <AppShell activeModule={effectiveModule} onSelectModule={handleSelectModule}>
+      {effectiveModule === 'dashboard' && <DashboardView onNavigate={handleSelectModule} />}
+      {(effectiveModule === 'customers' || effectiveModule === 'orders') && (
+        <CustomersOrdersView
+          onOpenMeasurements={handleOpenMeasurements}
+          onNavigateModule={handleSelectModule}
+        />
+      )}
+      {effectiveModule === 'tasks' && <TasksView />}
+      {(effectiveModule === 'measurements' || effectiveModule === 'calculations') && (
+        <MeasurementsView
+          initialOrderId={focusedOrderId}
+          onNavigateModule={handleSelectModule}
+        />
+      )}
+      {effectiveModule === 'settings' && <SettingsView />}
+      {effectiveModule === 'materials_catalogue' && <MaterialsCatalogueView />}
+      {(effectiveModule === 'materials' || effectiveModule === 'procurement') && (
+        <MaterialsProcurementView mode={effectiveModule} />
+      )}
+      {(effectiveModule === 'cutting' || effectiveModule === 'stitching_packing') && (
+        <ProductionView mode={effectiveModule} />
+      )}
+      {(effectiveModule === 'fitting' || effectiveModule === 'billing') && (
+        <FittingBillingView mode={effectiveModule} />
+      )}
+      {(effectiveModule === 'pricing' || effectiveModule === 'profit_finance') && (
+        <PricingProfitView mode={effectiveModule} />
+      )}
+      {effectiveModule === 'reports' && <ReportsView />}
+      {effectiveModule === 'employees' && <EmployeesView />}
+    </AppShell>
+  );
+};
+
+const WorkspaceRouter: React.FC = () => {
+  const { employee, loading } = useAuth();
 
   if (loading) {
     return (
@@ -43,49 +111,8 @@ const WorkspaceRouter: React.FC = () => {
     return <LoginScreen />;
   }
 
-  const handleSelectModule = (moduleKey: ModuleKey) => {
-    if (canAccess(moduleKey, 'canView')) {
-      setActiveModule(moduleKey);
-    }
-  };
-
-  const handleOpenMeasurements = (orderId: number) => {
-    setFocusedOrderId(orderId);
-    if (canAccess('measurements', 'canView')) {
-      setActiveModule('measurements');
-    }
-  };
-
-  return (
-    <AppShell activeModule={activeModule} onSelectModule={handleSelectModule}>
-      {activeModule === 'dashboard' && <DashboardView onNavigate={handleSelectModule} />}
-      {(activeModule === 'customers' || activeModule === 'orders') && (
-        <CustomersOrdersView
-          onOpenMeasurements={handleOpenMeasurements}
-          onNavigateModule={handleSelectModule}
-        />
-      )}
-      {activeModule === 'tasks' && <TasksView />}
-      {(activeModule === 'measurements' || activeModule === 'calculations') && (
-        <MeasurementsView initialOrderId={focusedOrderId} />
-      )}
-      {activeModule === 'settings' && <SettingsView />}
-      {(activeModule === 'materials' || activeModule === 'procurement') && (
-        <MaterialsProcurementView mode={activeModule} />
-      )}
-      {(activeModule === 'cutting' || activeModule === 'stitching_packing') && (
-        <ProductionView mode={activeModule} />
-      )}
-      {(activeModule === 'fitting' || activeModule === 'billing') && (
-        <FittingBillingView mode={activeModule} />
-      )}
-      {(activeModule === 'pricing' || activeModule === 'profit_finance') && (
-        <PricingProfitView mode={activeModule} />
-      )}
-      {activeModule === 'reports' && <ReportsView />}
-      {activeModule === 'employees' && <EmployeesView />}
-    </AppShell>
-  );
+  // Remounting on user/role change clears all in-memory order, pricing & catalogue state
+  return <AuthenticatedWorkspace key={`${employee.id}:${employee.designation}`} />;
 };
 
 export default function App() {

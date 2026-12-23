@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Calculator, Plus, Save, TrendingUp } from 'lucide-react';
+import { AlertTriangle, Calculator, Edit3, Plus, Save, TrendingUp, X } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { calculateNetOrderTotal, type OrderPricingEstimate, type SalaryAllocationMethod } from '../shared/pricing-engine';
 
 interface PricingSettingRow {
   id: number;
+  catalogueItemId?: number | null;
   category: string;
   itemKey: string;
   displayName: string;
@@ -78,6 +79,14 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
   >([]);
   const [selectedOrderId, setSelectedOrderId] = useState<number | null>(null);
   const [estimate, setEstimate] = useState<OrderPricingEstimate | null>(null);
+  const [estimateDiagnostics, setEstimateDiagnostics] = useState<{
+    windowCount: number;
+    measuredWindowsCount: number;
+    uncalculatedWindowCount?: number;
+    unconfiguredCurtainTypes: string[];
+    needsRecalculate: boolean;
+    isIncomplete?: boolean;
+  } | null>(null);
   const [pricingSettings, setPricingSettings] = useState<PricingSettingRow[]>([]);
   const [profitReport, setProfitReport] = useState<ProfitReportData | null>(null);
 
@@ -88,7 +97,8 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
   const [addCharge, setAddCharge] = useState(0);
   const [discount, setDiscount] = useState(0);
 
-  // New pricing rate input
+  // Pricing rate form (add or edit existing)
+  const [editingRate, setEditingRate] = useState<PricingSettingRow | null>(null);
   const [rateCategory, setRateCategory] = useState('cloth_1');
   const [rateName, setRateName] = useState('');
   const [rateUnit, setRateUnit] = useState('per_metre');
@@ -104,6 +114,7 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
   const [expDate, setExpDate] = useState(() => new Date().toISOString().slice(0, 10));
 
   const [feedback, setFeedback] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     const headers = await getAuthHeaders();
@@ -133,7 +144,14 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
         if (estRes.ok) {
           const estBody = await estRes.json();
           setEstimate(estBody.estimate || null);
+          setEstimateDiagnostics(estBody.diagnostics || null);
+        } else {
+          setEstimate(null);
+          setEstimateDiagnostics(null);
         }
+      } else {
+        setEstimate(null);
+        setEstimateDiagnostics(null);
       }
     } else {
       const [rRes, oRes] = await Promise.all([
@@ -174,32 +192,63 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
     }
   };
 
+  const handleEditRateRow = (row: PricingSettingRow) => {
+    setEditingRate(row);
+    setRateCategory(row.category);
+    setRateName(row.displayName);
+    setRateUnit(row.unit);
+    setRatePurchase(row.purchaseCostInr !== null ? String(row.purchaseCostInr) : '');
+    setRateSell(row.sellingRateInr !== null ? String(row.sellingRateInr) : '');
+    setRateMargin(row.defaultMarginPct !== null ? String(row.defaultMarginPct) : '');
+    setErrorMsg(null);
+  };
+
+  const resetRateForm = () => {
+    setEditingRate(null);
+    setRateName('');
+    setRatePurchase('');
+    setRateSell('');
+    setRateMargin('');
+    setErrorMsg(null);
+  };
+
   const handleAddPricingRate = async (e: React.FormEvent) => {
     e.preventDefault();
+    setErrorMsg(null);
     if (!rateName.trim()) return;
+    if (ratePurchase !== '' && Number(ratePurchase) < 0) {
+      setErrorMsg('Purchase cost must be 0 or more.');
+      return;
+    }
+    if (rateSell !== '' && Number(rateSell) < 0) {
+      setErrorMsg('Selling rate must be 0 or more.');
+      return;
+    }
+
     const headers = await getAuthHeaders();
     const res = await fetch('/api/pricing-settings', {
       method: 'PUT',
       headers,
       body: JSON.stringify({
+        catalogueItemId: editingRate?.catalogueItemId ?? null,
         category: rateCategory,
-        itemKey: rateName.trim().toLowerCase(),
+        itemKey: editingRate ? editingRate.itemKey : rateName.trim().toLowerCase(),
         displayName: rateName.trim(),
         unit: rateUnit,
-        purchaseCostInr: ratePurchase ? Number(ratePurchase) : null,
-        sellingRateInr: rateSell ? Number(rateSell) : null,
-        defaultMarginPct: rateMargin ? Number(rateMargin) : null,
-        isConfigured: rateSell !== '',
+        purchaseCostInr: ratePurchase !== '' ? Number(ratePurchase) : null,
+        sellingRateInr: rateSell !== '' ? Number(rateSell) : null,
+        defaultMarginPct: rateMargin !== '' ? Number(rateMargin) : null,
+        isConfigured: rateSell !== '' || ratePurchase !== '',
       }),
     });
-    if (res.ok) {
-      setRateName('');
-      setRatePurchase('');
-      setRateSell('');
-      setRateMargin('');
-      setFeedback('Pricing rate saved.');
-      await loadData();
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setErrorMsg(body?.error || 'Could not save pricing rate.');
+      return;
     }
+    resetRateForm();
+    setFeedback('Pricing rate saved. Saved order totals are not changed automatically.');
+    await loadData();
   };
 
   const handleAddExpense = async (e: React.FormEvent) => {
@@ -260,7 +309,11 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
           </div>
           <select
             value={selectedOrderId ?? ''}
-            onChange={(e) => setSelectedOrderId(Number(e.target.value))}
+            onChange={(e) => {
+              setEstimate(null);
+              setEstimateDiagnostics(null);
+              setSelectedOrderId(Number(e.target.value));
+            }}
             className="rounded-lg border border-[#E4DFD5] bg-white px-3 py-2 text-sm font-medium min-h-[42px]"
           >
             {orders.map((o) => (
@@ -277,6 +330,12 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
           </div>
         )}
 
+        {errorMsg && (
+          <div className="rounded-xl border border-red-200 bg-red-50 p-3.5 text-sm text-red-900">
+            {errorMsg}
+          </div>
+        )}
+
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Order Price Builder */}
           <form
@@ -288,7 +347,7 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
                 <Calculator className="h-4 w-4 text-[#065F46]" />
                 <h3 className="font-display text-base font-semibold">Order Quote &amp; Breakdown</h3>
               </div>
-              {estimate && (
+              {estimate && estimate.lines.length > 0 && (
                 <button
                   type="button"
                   onClick={() => setMatCost(estimate.materialSellingInr)}
@@ -299,11 +358,104 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
               )}
             </div>
 
+            {estimate &&
+              estimateDiagnostics &&
+              (estimateDiagnostics.unconfiguredCurtainTypes.length > 0 ||
+                estimateDiagnostics.needsRecalculate ||
+                (estimateDiagnostics.uncalculatedWindowCount ?? 0) > 0 ||
+                estimateDiagnostics.isIncomplete ||
+                estimate.lines.length === 0) && (
+                <p className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-950">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
+                  <span>
+                    {(() => {
+                      const prefix =
+                        estimate.lines.length > 0 ? 'Estimate is incomplete:' : 'No estimate yet:';
+                      const uncalcCount = estimateDiagnostics.uncalculatedWindowCount ?? 0;
+                      const parts: string[] = [];
+                      if (estimateDiagnostics.unconfiguredCurtainTypes.length > 0) {
+                        parts.push(
+                          `calculation settings are not approved for ${estimateDiagnostics.unconfiguredCurtainTypes.join(', ')}`
+                        );
+                      }
+                      if (estimateDiagnostics.needsRecalculate || uncalcCount > 0) {
+                        parts.push(
+                          uncalcCount > 0
+                            ? `${uncalcCount} measured window(s) are not calculated yet — press Recalculate Snapshot in Measurements`
+                            : 'windows were measured before calculation settings were approved — press Recalculate Snapshot in Measurements'
+                        );
+                      }
+                      if (parts.length > 0) {
+                        return `${prefix} ${parts.join('; ')}.`;
+                      }
+                      if (estimateDiagnostics.windowCount === 0) {
+                        return 'No windows have been measured for this order yet.';
+                      }
+                      if (estimateDiagnostics.measuredWindowsCount === 0) {
+                        return 'Enter window width and height in Measurements to calculate an estimate.';
+                      }
+                      return 'No material estimate is available for this order yet. Press Recalculate Snapshot in Measurements.';
+                    })()}
+                  </span>
+                </p>
+              )}
+
+            {estimate && estimate.unitMismatchCount > 0 && (
+              <p className="flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-900">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-red-700" />
+                <span>
+                  {estimate.unitMismatchCount} item(s) have a unit mismatch between the calculated
+                  quantity and the catalogue/rate unit. Those lines are excluded until fixed.
+                </span>
+              </p>
+            )}
+
             {estimate && estimate.unconfiguredRateCount > 0 && (
               <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-                {estimate.unconfiguredRateCount} material item(s) do not have configured rates yet
-                in the rate table. Add rates on the right or enter manual pricing below.
+                {estimate.unconfiguredRateCount} material item(s) do not have configured rates yet.
+                Set prices in Materials Catalogue or the rate table on the right.
               </p>
+            )}
+
+            {estimate && estimate.lines.length > 0 && (
+              <div className="rounded-lg border border-[#E4DFD5] bg-[#FAF8F4] overflow-hidden">
+                <div className="border-b border-[#E4DFD5] px-3 py-2 text-[11px] font-semibold uppercase tracking-wide text-[#57534E]">
+                  Estimated Material Breakdown
+                </div>
+                <div className="divide-y divide-[#E4DFD5] max-h-56 overflow-y-auto text-xs">
+                  {estimate.lines.map((line, idx) => (
+                    <div
+                      key={`${line.catalogueItemId ?? 'leg'}-${line.category}-${line.itemName}-${idx}`}
+                      className="flex items-center justify-between gap-3 px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate font-medium text-[#1C1917]">{line.itemName}</p>
+                        <p className="text-[11px] text-[#57534E]">
+                          {line.qty} {line.unit}
+                          {line.unitSellingRateInr !== null
+                            ? ` × ₹${line.unitSellingRateInr}`
+                            : ''}
+                        </p>
+                      </div>
+                      <div className="shrink-0 text-right">
+                        {line.status === 'unit_mismatch' ? (
+                          <span className="inline-flex items-center rounded-md bg-red-100 px-2 py-0.5 text-[11px] font-semibold text-red-800">
+                            Check unit
+                          </span>
+                        ) : line.status === 'unconfigured' ? (
+                          <span className="inline-flex items-center rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                            Price not set
+                          </span>
+                        ) : (
+                          <span className="font-mono font-semibold text-[#1C1917]">
+                            {formatInr(line.lineSellingTotalInr)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
             )}
 
             <div className="grid grid-cols-2 gap-3 text-xs">
@@ -384,6 +536,22 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
 
             {canAccess('pricing', 'canEdit') && (
               <form onSubmit={(e) => void handleAddPricingRate(e)} className="grid grid-cols-2 gap-2.5 text-xs">
+                {editingRate && (
+                  <div className="col-span-2 flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 px-3 py-1.5 text-[11px] text-emerald-950">
+                    <span>
+                      Editing <strong>{editingRate.displayName}</strong>
+                      {editingRate.catalogueItemId ? ' (linked to catalogue)' : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={resetRateForm}
+                      className="inline-flex items-center gap-1 font-medium text-emerald-900 hover:underline"
+                    >
+                      <X className="h-3 w-3" />
+                      Cancel
+                    </button>
+                  </div>
+                )}
                 <input
                   type="text"
                   required
@@ -400,10 +568,14 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
                   <option value="cloth_1">Cloth</option>
                   <option value="pipe">Pipe / Rod</option>
                   <option value="bracket">Bracket</option>
+                  <option value="end_cap">End Cap</option>
                   <option value="ring">Ring</option>
                   <option value="runner">Runner</option>
+                  <option value="side_hook">Hook</option>
+                  <option value="belt">Belt</option>
                   <option value="stitching">Stitching</option>
                   <option value="fitting">Fitting</option>
+                  <option value="other">Other</option>
                 </select>
                 <select
                   value={rateUnit}
@@ -416,6 +588,7 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
                 </select>
                 <input
                   type="number"
+                  min={0}
                   value={ratePurchase}
                   onChange={(e) => setRatePurchase(e.target.value)}
                   placeholder="Purchase Cost (₹)"
@@ -423,7 +596,7 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
                 />
                 <input
                   type="number"
-                  required
+                  min={0}
                   value={rateSell}
                   onChange={(e) => setRateSell(e.target.value)}
                   placeholder="Selling Rate (₹)"
@@ -431,33 +604,52 @@ export const PricingProfitView: React.FC<{ mode: 'pricing' | 'profit_finance' }>
                 />
                 <button
                   type="submit"
-                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#065F46] py-2 font-medium text-white"
+                  className="col-span-2 inline-flex items-center justify-center gap-1.5 rounded-lg bg-[#065F46] py-2 font-medium text-white hover:bg-[#047857]"
                 >
-                  <Plus className="h-3.5 w-3.5" />
-                  <span>Save Rate Rule</span>
+                  {editingRate ? <Save className="h-3.5 w-3.5" /> : <Plus className="h-3.5 w-3.5" />}
+                  <span>{editingRate ? 'Update Rate Rule' : 'Save Rate Rule'}</span>
                 </button>
               </form>
             )}
 
-            <div className="divide-y divide-[#E4DFD5] text-xs max-h-64 overflow-y-auto">
+            <div className="divide-y divide-[#E4DFD5] text-xs max-h-72 overflow-y-auto">
               {pricingSettings.length === 0 ? (
                 <p className="py-4 text-center text-[#57534E]">No pricing rules configured yet.</p>
               ) : (
                 pricingSettings.map((s) => (
-                  <div key={s.id} className="flex items-center justify-between py-2">
-                    <div>
-                      <p className="font-medium text-[#1C1917]">{s.displayName}</p>
+                  <div key={s.id} className="flex items-center justify-between gap-3 py-2.5">
+                    <div className="min-w-0">
+                      <p className="font-medium text-[#1C1917] truncate">
+                        {s.displayName}
+                        {s.catalogueItemId ? (
+                          <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-medium text-emerald-800 border border-emerald-200">
+                            Catalogue
+                          </span>
+                        ) : null}
+                      </p>
                       <p className="text-[#57534E]">
                         {s.category} · {s.unit}
                       </p>
                     </div>
-                    <div className="text-right font-mono">
-                      <p className="font-semibold text-[#1C1917]">
-                        Sell: {s.sellingRateInr !== null ? formatInr(s.sellingRateInr) : 'Unset'}
-                      </p>
-                      <p className="text-[#57534E]">
-                        Cost: {s.purchaseCostInr !== null ? formatInr(s.purchaseCostInr) : 'Unset'}
-                      </p>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <div className="text-right font-mono">
+                        <p className="font-semibold text-[#1C1917]">
+                          Sell: {s.sellingRateInr !== null ? formatInr(s.sellingRateInr) : 'Not set'}
+                        </p>
+                        <p className="text-[#57534E]">
+                          Cost: {s.purchaseCostInr !== null ? formatInr(s.purchaseCostInr) : 'Not set'}
+                        </p>
+                      </div>
+                      {canAccess('pricing', 'canEdit') && (
+                        <button
+                          type="button"
+                          onClick={() => handleEditRateRow(s)}
+                          className="inline-flex min-h-[32px] items-center gap-1 rounded-lg border border-[#E4DFD5] bg-white px-2.5 py-1 text-[11px] font-medium text-[#1C1917] hover:bg-[#F2EFE9]"
+                        >
+                          <Edit3 className="h-3 w-3" />
+                          <span>Edit</span>
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))

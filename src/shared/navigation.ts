@@ -1,4 +1,20 @@
-import type { ModuleKey } from './rbac';
+import type { ModuleKey, ModulePermission } from './rbac';
+
+export type AppViewKey = ModuleKey | 'materials_catalogue';
+
+export function canViewAppModule(
+  viewKey: AppViewKey,
+  canAccess: (moduleKey: ModuleKey, action?: keyof ModulePermission) => boolean
+): boolean {
+  if (viewKey === 'materials_catalogue') {
+    return (
+      canAccess('materials', 'canView') ||
+      canAccess('measurements', 'canView') ||
+      canAccess('pricing', 'canView')
+    );
+  }
+  return canAccess(viewKey, 'canView');
+}
 
 export interface NavModuleItem {
   key: ModuleKey;

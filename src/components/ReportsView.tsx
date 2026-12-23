@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Download, Printer, Search } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { formatPhoneDisplay } from '../shared/phone';
 
 const REPORT_TYPES = [
   { key: 'orders', label: 'Orders' },
@@ -23,8 +24,21 @@ export const ReportsView: React.FC = () => {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<{
-    customers: Array<{ id: number; name: string; primaryPhone: string; address: string }>;
-    orders: Array<{ id: number; orderNumber: string; customerName: string; status: string }>;
+    customers: Array<{
+      id: number;
+      customerCode?: string;
+      name: string;
+      primaryPhone: string;
+      address: string;
+    }>;
+    orders: Array<{
+      id: number;
+      orderNumber: string;
+      customerName: string;
+      customerCode?: string;
+      homeTag?: string;
+      status: string;
+    }>;
   } | null>(null);
 
   const loadReport = useCallback(async () => {
@@ -123,7 +137,7 @@ export const ReportsView: React.FC = () => {
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Global search by Order #, Customer Name, Phone, or Address..."
+            placeholder="Global search by Order #, Customer ID, Name, Phone, Home tag, or Address..."
             className="w-full rounded-lg border border-[#E4DFD5] bg-[#FAF8F4] pl-9 pr-3 py-2 text-sm"
           />
         </div>
@@ -143,9 +157,23 @@ export const ReportsView: React.FC = () => {
           </p>
           <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
             {searchResults.orders.map((o) => (
-              <div key={o.id} className="rounded-lg border border-[#E4DFD5] bg-[#FAF8F4] p-2.5">
-                <span className="font-mono font-semibold text-[#065F46]">{o.orderNumber}</span> ·{' '}
-                {o.customerName} ({o.status.replace(/_/g, ' ')})
+              <div key={`o-${o.id}`} className="rounded-lg border border-[#E4DFD5] bg-[#FAF8F4] p-2.5">
+                <span className="font-mono font-semibold text-[#065F46]">{o.orderNumber}</span>
+                {o.customerCode ? (
+                  <span className="ml-1.5 font-mono text-[11px] text-[#57534E]">
+                    {o.customerCode}
+                  </span>
+                ) : null}{' '}
+                · {o.customerName}
+                {o.homeTag ? ` (${o.homeTag})` : ''} · {o.status.replace(/_/g, ' ')}
+              </div>
+            ))}
+            {searchResults.customers.map((c) => (
+              <div key={`c-${c.id}`} className="rounded-lg border border-[#E4DFD5] bg-[#FAF8F4] p-2.5">
+                <span className="font-mono font-semibold text-[#065F46]">
+                  {c.customerCode || `#${c.id}`}
+                </span>{' '}
+                · {c.name} · {formatPhoneDisplay(c.primaryPhone)}
               </div>
             ))}
           </div>
